@@ -41,8 +41,13 @@ button:hover{ border-color:var(--muted); }
 button[aria-pressed="true"]{ border-color:var(--accent); background:#f2b84b1f; }
 button:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
 kbd{ font:600 .75rem ui-monospace,monospace; border:1px solid var(--line); border-radius:4px; padding:1px 5px; margin-right:6px; color:var(--muted); }
-#cost{ color:var(--muted); font-size:.9rem; }
+#stock{ display:flex; flex-direction:column; gap:6px; }
+#inventory{ display:flex; flex-wrap:wrap; gap:10px; }
+/* Platz bleibt immer reserviert, damit das Spielfeld beim Werkzeugwechsel nicht springt */
+#cost{ visibility:hidden; color:var(--muted); font-size:.9rem; min-height:1.3em; }
+#cost.show{ visibility:visible; }
 #cost .missing{ color:#ff8a78; }
+#cost .enough{ color:#6fd598; }
 main{ flex:1; min-height:0; position:relative; }
 canvas{ position:absolute; inset:0; width:100%; height:100%; touch-action:manipulation; cursor:pointer; }
 #hint{ color:var(--muted); font-size:.9rem; width:100%; }
@@ -52,7 +57,10 @@ canvas{ position:absolute; inset:0; width:100%; height:100%; touch-action:manipu
 
 <header>
   <h1>Minergame</h1>
-  <div id="inventory" style="display:contents"></div>
+  <div id="stock">
+    <div id="inventory"></div>
+    <div id="cost"></div>
+  </div>
   <span class="spacer"></span>
   <button id="reset" type="button">Neu starten</button>
 </header>
@@ -63,7 +71,6 @@ canvas{ position:absolute; inset:0; width:100%; height:100%; touch-action:manipu
   <button type="button" data-tool="mine" aria-pressed="true"><kbd>1</kbd>Abbauen</button>
   <button type="button" data-tool="miner" aria-pressed="false"><kbd>2</kbd>Miner bauen</button>
   <button type="button" data-tool="remove" aria-pressed="false"><kbd>3</kbd>Abreißen</button>
-  <span id="cost"></span>
   <span id="hint" aria-live="polite"></span>
 </footer>
 
@@ -214,14 +221,15 @@ function updateUI() {
     const n = Object.keys(state.miners).filter(i => state.map[i] === key).length;
     $("r-" + key).textContent = n ? "+" + (n / MINER.interval).toLocaleString("de-DE") + "/s" : "";
   }
-  $("cost").innerHTML = "Nächster Miner: " + Object.entries(minerCost())
-    .map(([k, v]) => `<span class="${state.inv[k] < v ? "missing" : ""}">${v} ${RESOURCES[k].name}</span>`)
+  $("cost").innerHTML = "Miner kostet: " + Object.entries(minerCost())
+    .map(([k, v]) => `<span class="${state.inv[k] < v ? "missing" : "enough"}">${v} ${RESOURCES[k].name}</span>`)
     .join(" · ");
 }
 
 function setTool(name) {
   tool = name;
   document.querySelectorAll("[data-tool]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === name));
+  $("cost").classList.toggle("show", name === "miner");
 }
 document.querySelectorAll("[data-tool]").forEach(b => b.addEventListener("click", () => setTool(b.dataset.tool)));
 addEventListener("keydown", e => {
@@ -280,8 +288,15 @@ function draw(time, dt) {
     const ok = tool === "remove" ? !!state.miners[hover]
       : tool === "miner" ? !!state.map[hover] && !state.miners[hover] && canAfford(minerCost())
       : !!state.map[hover];
+    let color = !ok ? "#6b7282" : tool === "remove" ? "#ff8a78" : "#f2b84b";
+    if (tool === "miner") {
+      // grün: hier kann jetzt gebaut werden, rot: Rohstoffe fehlen oder Feld ungeeignet
+      color = ok ? "#4cd08c" : "#ff6b5e";
+      ctx.fillStyle = color + "40";
+      ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
+    }
     ctx.lineWidth = 2;
-    ctx.strokeStyle = !ok ? "#6b7282" : tool === "remove" ? "#ff8a78" : "#f2b84b";
+    ctx.strokeStyle = color;
     ctx.strokeRect(x + 1, y + 1, size - 2, size - 2);
   }
 
