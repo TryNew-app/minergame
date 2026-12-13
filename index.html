@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Minergame</title>
+<style>
+:root{
+  --bg:#15171c; --panel:#1e2129; --line:#2e333f; --ink:#e9ebf1; --muted:#949cad; --accent:#f2b84b;
+}
+*{ box-sizing:border-box; }
+html,body{ height:100%; margin:0; }
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+  display:flex; flex-direction:column; overflow:hidden;
+  user-select:none; -webkit-user-select:none;
+  height:100dvh;
+}
+header,footer{
+  display:flex; flex-wrap:wrap; align-items:center; gap:10px;
+  padding:10px 16px; background:var(--panel);
+}
+header{ border-bottom:1px solid var(--line); padding-top:calc(10px + env(safe-area-inset-top)); }
+footer{ border-top:1px solid var(--line); padding-bottom:calc(10px + env(safe-area-inset-bottom)); }
+h1{ font-size:1.1rem; margin:0 12px 0 0; }
+.res{
+  display:flex; align-items:center; gap:8px; padding:6px 12px; min-width:150px;
+  border:1px solid var(--line); border-radius:10px; font-variant-numeric:tabular-nums;
+}
+.dot{ width:12px; height:12px; border-radius:3px; }
+.res b{ margin-left:auto; font-size:1.1rem; }
+.res small{ color:var(--muted); min-width:44px; text-align:right; }
+.spacer{ flex:1; }
+button{
+  font:inherit; color:inherit; background:transparent; cursor:pointer;
+  border:1px solid var(--line); border-radius:10px; padding:8px 14px; min-height:44px;
+  touch-action:manipulation;
+}
+button:hover{ border-color:var(--muted); }
+button[aria-pressed="true"]{ border-color:var(--accent); background:#f2b84b1f; }
+button:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+kbd{ font:600 .75rem ui-monospace,monospace; border:1px solid var(--line); border-radius:4px; padding:1px 5px; margin-right:6px; color:var(--muted); }
+#cost{ color:var(--muted); font-size:.9rem; }
+#cost .missing{ color:#ff8a78; }
+main{ flex:1; min-height:0; position:relative; }
+canvas{ position:absolute; inset:0; width:100%; height:100%; touch-action:manipulation; cursor:pointer; }
+#hint{ color:var(--muted); font-size:.9rem; width:100%; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Minergame</h1>
+  <div id="inventory" style="display:contents"></div>
+  <span class="spacer"></span>
+  <button id="reset" type="button">Neu starten</button>
+</header>
+
+<main><canvas id="map" aria-label="Spielfeld"></canvas></main>
+
+<footer>
+  <button type="button" data-tool="mine" aria-pressed="true"><kbd>1</kbd>Abbauen</button>
+  <button type="button" data-tool="miner" aria-pressed="false"><kbd>2</kbd>Miner bauen</button>
+  <button type="button" data-tool="remove" aria-pressed="false"><kbd>3</kbd>Abreißen</button>
+  <span id="cost"></span>
+  <span id="hint" aria-live="polite"></span>
+</footer>
+
+<script>
+"use strict";
+
+// ---------- Spieldaten (hier kommen später neue Materialien und Gebäude dazu) ----------
+const RESOURCES = {
+  iron:   { name: "Eisen",  color: "#9fb8d6" },
+  copper: { name: "Kupfer", color: "#e0894f" },
+  stone:  { name: "Stein",  color: "#a8a69d" },
+};
+const MINER = {
+  baseCost: { iron: 8, copper: 4, stone: 6 },
+  growth: 1.15,      // jeder weitere Miner wird etwas teurer
+  interval: 2,       // Sekunden pro Rohstoff
+};
+const COLS = 24, ROWS = 14;
+const SAVE_KEY = "minergame-save";
+
+// ---------- Spielstand ----------
+function newMap() {
+  const map = new Array(COLS * ROWS).fill(null);
+  // Zwei Vorkommen je Rohstoff, jedes in einem eigenen Sektor, damit sie sich nicht überdecken
+  const sectors = [];
+  for (let sy = 0; sy < 2; sy++)
+    for (let sx = 0; sx < 3; sx++) sectors.push([sx * 8, sy * 7]);
+  sectors.sort(() => Math.random() - 0.5);
+  const types = ["iron", "copper", "stone", "iron", "copper", "stone"];
+  types.forEach((type, i) => {
+    const [ox, oy] = sectors[i];
+    const patch = [[ox + 2 + rand(4), oy + 2 + rand(3)]];
+    const size = 7 + rand(4);
+    map[patch[0][1] * COLS + patch[0][0]] = type;
+    while (patch.length < size) {
+      const [x, y] = patch[rand(patch.length)];
+      const [dx, dy] = [[1,0],[-1,0],[0,1],[0,-1]][rand(4)];
+      const nx = x + dx, ny = y + dy;
+      if (nx < ox || nx >= ox + 8 || ny < oy || ny >= oy + 7 || map[ny * COLS + nx]) continue;
+      map[ny * COLS + nx] = type;
+      patch.push([nx, ny]);
+    }
+  });
+  return map;
+}
+function rand(n) { return Math.floor(Math.random() * n); }
+
+function newState() {
+  return { version: 1, map: newMap(), miners: {}, inv: { iron: 0, copper: 0, stone: 0 } };
+}
+
+function loadState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (s && s.version === 1 && s.map.length === COLS * ROWS) return s;
+  } catch (e) { /* kein oder defekter Spielstand */ }
+  return newState();
+}
+
+let state = loadState();
+function save() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); }
+  catch (e) { setHint("Achtung: Der Browser erlaubt kein Speichern."); }
+}
+
+// ---------- Regeln ----------
+const minerCount = () => Object.keys(state.miners).length;
+function minerCost(count = minerCount()) {
+  const cost = {};
+  for (const [k, v] of Object.entries(MINER.baseCost)) cost[k] = Math.round(v * MINER.growth ** count);
+  return cost;
+}
+const canAfford = cost => Object.entries(cost).every(([k, v]) => state.inv[k] >= v);
+
+function act(i) {
+  const type = state.map[i];
+  if (tool === "remove") {
+    if (!state.miners[i]) return setHint("Hier steht kein Miner.");
+    delete state.miners[i];
+    // volle Erstattung des zuletzt bezahlten Preises
+    for (const [k, v] of Object.entries(minerCost())) state.inv[k] += v;
+    setHint("Miner abgerissen, Kosten erstattet.");
+  } else if (tool === "miner") {
+    if (!type) return setHint("Miner kannst du nur auf Vorkommen setzen.");
+    if (state.miners[i]) return setHint("Hier steht schon ein Miner.");
+    const cost = minerCost();
+    if (!canAfford(cost)) return setHint("Dafür fehlen noch Rohstoffe.");
+    for (const [k, v] of Object.entries(cost)) state.inv[k] -= v;
+    state.miners[i] = { progress: 0 };
+    setHint("Miner gebaut.");
+  } else {
+    if (!type) return setHint("Hier gibt es nichts abzubauen.");
+    gain(i, type);
+    pulses.set(i, 1);
+  }
+  save();
+  updateUI();
+}
+
+function gain(i, type) {
+  state.inv[type] += 1;
+  floaters.push({ i, type, age: 0 });
+}
+
+function tick(dt) {
+  let changed = false;
+  for (const [i, miner] of Object.entries(state.miners)) {
+    miner.progress += dt / MINER.interval;
+    while (miner.progress >= 1) {
+      miner.progress -= 1;
+      gain(Number(i), state.map[i]);
+      changed = true;
+    }
+  }
+  if (changed) updateUI();
+}
+
+// ---------- Oberfläche ----------
+let tool = "mine";
+let hover = -1;
+const floaters = [];
+const pulses = new Map();
+const $ = id => document.getElementById(id);
+
+for (const [key, r] of Object.entries(RESOURCES)) {
+  const el = document.createElement("div");
+  el.className = "res";
+  el.innerHTML = `<span class="dot" style="background:${r.color}"></span>${r.name}<b id="n-${key}"></b><small id="r-${key}"></small>`;
+  $("inventory").appendChild(el);
+}
+
+let hintTimer;
+function setHint(text) {
+  $("hint").textContent = text;
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(showDefaultHint, 3000);
+}
+function showDefaultHint() {
+  const cost = minerCost(0);
+  $("hint").textContent = minerCount() === 0
+    ? `Klicke auf ein Vorkommen und sammle ${Object.entries(cost).map(([k, v]) => v + " " + RESOURCES[k].name).join(", ")} für deinen ersten Miner.`
+    : "Jeder Miner liefert automatisch ins Inventar.";
+}
+
+function updateUI() {
+  for (const key of Object.keys(RESOURCES)) {
+    $("n-" + key).textContent = state.inv[key];
+    const n = Object.keys(state.miners).filter(i => state.map[i] === key).length;
+    $("r-" + key).textContent = n ? "+" + (n / MINER.interval).toLocaleString("de-DE") + "/s" : "";
+  }
+  $("cost").innerHTML = "Nächster Miner: " + Object.entries(minerCost())
+    .map(([k, v]) => `<span class="${state.inv[k] < v ? "missing" : ""}">${v} ${RESOURCES[k].name}</span>`)
+    .join(" · ");
+}
+
+function setTool(name) {
+  tool = name;
+  document.querySelectorAll("[data-tool]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === name));
+}
+document.querySelectorAll("[data-tool]").forEach(b => b.addEventListener("click", () => setTool(b.dataset.tool)));
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const name = { "1": "mine", "2": "miner", "3": "remove", "Escape": "mine" }[e.key];
+  if (name) setTool(name);
+});
+$("reset").addEventListener("click", () => {
+  if (!confirm("Wirklich neu starten? Dein Spielstand wird gelöscht.")) return;
+  state = newState();
+  floaters.length = 0;
+  pulses.clear();
+  save(); updateUI(); showDefaultHint();
+});
+
+// ---------- Zeichnen ----------
+const canvas = $("map");
+const ctx = canvas.getContext("2d");
+let size = 32, offX = 0, offY = 0, W = 0, H = 0;
+
+function resize() {
+  const dpr = devicePixelRatio || 1;
+  W = canvas.clientWidth; H = canvas.clientHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  size = Math.floor(Math.min((W - 16) / COLS, (H - 16) / ROWS));
+  offX = Math.floor((W - size * COLS) / 2);
+  offY = Math.floor((H - size * ROWS) / 2);
+}
+new ResizeObserver(resize).observe(canvas);
+
+function cellAt(e) {
+  const rect = canvas.getBoundingClientRect();
+  const x = Math.floor((e.clientX - rect.left - offX) / size);
+  const y = Math.floor((e.clientY - rect.top - offY) / size);
+  return x >= 0 && x < COLS && y >= 0 && y < ROWS ? y * COLS + x : -1;
+}
+canvas.addEventListener("pointermove", e => { if (e.pointerType === "mouse") hover = cellAt(e); });
+canvas.addEventListener("pointerleave", () => hover = -1);
+canvas.addEventListener("click", e => { const i = cellAt(e); if (i >= 0) act(i); });
+canvas.addEventListener("contextmenu", e => { e.preventDefault(); setTool("mine"); });
+
+function draw(time, dt) {
+  ctx.clearRect(0, 0, W, H);
+  for (let i = 0; i < COLS * ROWS; i++) {
+    const x = offX + (i % COLS) * size, y = offY + Math.floor(i / COLS) * size;
+    ctx.fillStyle = "#1c1f26";
+    ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
+    const type = state.map[i];
+    if (type) drawOre(x, y, i, type, time);
+    if (state.miners[i]) drawMiner(x, y, state.miners[i], state.map[i], time);
+  }
+
+  if (hover >= 0) {
+    const x = offX + (hover % COLS) * size, y = offY + Math.floor(hover / COLS) * size;
+    const ok = tool === "remove" ? !!state.miners[hover]
+      : tool === "miner" ? !!state.map[hover] && !state.miners[hover] && canAfford(minerCost())
+      : !!state.map[hover];
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = !ok ? "#6b7282" : tool === "remove" ? "#ff8a78" : "#f2b84b";
+    ctx.strokeRect(x + 1, y + 1, size - 2, size - 2);
+  }
+
+  ctx.textAlign = "center";
+  ctx.font = `600 ${Math.max(11, size * 0.34)}px system-ui,sans-serif`;
+  for (let n = floaters.length - 1; n >= 0; n--) {
+    const f = floaters[n];
+    f.age += dt;
+    if (f.age > 0.9) { floaters.splice(n, 1); continue; }
+    ctx.globalAlpha = 1 - f.age / 0.9;
+    ctx.fillStyle = RESOURCES[f.type].color;
+    ctx.fillText("+1", offX + (f.i % COLS + 0.5) * size, offY + (Math.floor(f.i / COLS) + 0.4 - f.age * 0.7) * size);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawOre(x, y, i, type, time) {
+  const color = RESOURCES[type].color;
+  const pulse = pulses.get(i) || 0;
+  const s = size * (1 - pulse * 0.2);
+  ctx.save();
+  ctx.translate(x + size / 2, y + size / 2);
+  ctx.globalAlpha = 0.16;
+  ctx.fillStyle = color;
+  ctx.fillRect(-size / 2 + 1, -size / 2 + 1, size - 2, size - 2);
+  ctx.globalAlpha = 1;
+  // drei Brocken; die Form unterscheidet die Rohstoffe zusätzlich zur Farbe
+  [[-0.2, -0.14, 0.14], [0.2, -0.02, 0.11], [-0.04, 0.22, 0.12]].forEach(([dx, dy, r], n) => {
+    const cx = dx * s, cy = dy * s, rr = r * s;
+    ctx.beginPath();
+    if (type === "iron") {
+      ctx.moveTo(cx, cy - rr); ctx.lineTo(cx + rr, cy); ctx.lineTo(cx, cy + rr); ctx.lineTo(cx - rr, cy); ctx.closePath();
+    } else if (type === "copper") {
+      ctx.arc(cx, cy, rr * 0.85, 0, Math.PI * 2);
+    } else {
+      ctx.rect(cx - rr * 0.8, cy - rr * 0.8, rr * 1.6, rr * 1.6);
+    }
+    ctx.fill();
+    // leises Glitzern
+    const glint = Math.sin(time * 1.6 + i * 1.7 + n * 2.1);
+    if (glint > 0.96) {
+      ctx.fillStyle = "#fff";
+      ctx.globalAlpha = (glint - 0.96) / 0.04 * 0.8;
+      ctx.fillRect(cx - 1.5, cy - 1.5, 3, 3);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 1;
+    }
+  });
+  ctx.restore();
+}
+
+function drawMiner(x, y, miner, type, time) {
+  const c = size / 2;
+  ctx.save();
+  ctx.translate(x + c, y + c);
+  ctx.fillStyle = "#3a404e";
+  ctx.beginPath();
+  ctx.roundRect(-size * 0.4, -size * 0.4, size * 0.8, size * 0.8, size * 0.14);
+  ctx.fill();
+  // Fortschrittsring
+  ctx.lineWidth = Math.max(2, size * 0.07);
+  ctx.strokeStyle = RESOURCES[type].color;
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 0.28, -Math.PI / 2, -Math.PI / 2 + miner.progress * Math.PI * 2);
+  ctx.stroke();
+  // drehender Bohrer
+  ctx.rotate(time * 4);
+  ctx.strokeStyle = "#e9ebf1";
+  ctx.beginPath();
+  for (let n = 0; n < 3; n++) {
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(n * 2.094) * size * 0.17, Math.sin(n * 2.094) * size * 0.17);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- Schleifen ----------
+// Das Spiel rechnet, solange die Seite offen ist. Nach dem Schließen passiert nichts (kein Offline-Ertrag).
+let lastTick = performance.now();
+setInterval(() => {
+  const now = performance.now();
+  // Deckel: Standby des Rechners zählt nicht als Spielzeit
+  tick(Math.min((now - lastTick) / 1000, 60));
+  lastTick = now;
+}, 100);
+setInterval(save, 5000);
+addEventListener("pagehide", save);
+
+let lastFrame = performance.now();
+function frame(now) {
+  const dt = Math.min((now - lastFrame) / 1000, 0.1);
+  lastFrame = now;
+  for (const [i, v] of pulses) v - dt * 6 > 0 ? pulses.set(i, v - dt * 6) : pulses.delete(i);
+  draw(now / 1000, dt);
+  requestAnimationFrame(frame);
+}
+
+resize();
+updateUI();
+showDefaultHint();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
