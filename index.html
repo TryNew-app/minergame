@@ -17,20 +17,30 @@ body{
   user-select:none; -webkit-user-select:none;
   height:100dvh;
 }
-header,footer{
+header{
   display:flex; flex-wrap:wrap; align-items:center; gap:10px;
-  padding:10px 16px; background:var(--panel);
+  padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line);
+  padding-top:calc(10px + env(safe-area-inset-top));
 }
-header{ border-bottom:1px solid var(--line); padding-top:calc(10px + env(safe-area-inset-top)); }
-footer{ border-top:1px solid var(--line); padding-bottom:calc(10px + env(safe-area-inset-bottom)); }
 h1{ font-size:1.1rem; margin:0 12px 0 0; }
-.res{
-  display:flex; align-items:center; gap:8px; padding:6px 12px; min-width:150px;
-  border:1px solid var(--line); border-radius:10px; font-variant-numeric:tabular-nums;
+#layout{ flex:1; min-height:0; display:flex; }
+aside{
+  width:220px; flex:none; overflow-y:auto; background:var(--panel); border-right:1px solid var(--line);
+  padding:14px; padding-bottom:calc(14px + env(safe-area-inset-bottom));
+  display:flex; flex-direction:column; gap:8px; font-variant-numeric:tabular-nums;
 }
-.dot{ width:12px; height:12px; border-radius:3px; }
+h2{ margin:8px 0 0; font-size:.75rem; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+h2:first-child{ margin-top:0; }
+.res, .building{ border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
+.res, .line{ display:flex; align-items:center; gap:8px; }
+.dot{ width:12px; height:12px; border-radius:3px; flex:none; }
 .res b{ margin-left:auto; font-size:1.1rem; }
 .res small{ color:var(--muted); min-width:44px; text-align:right; }
+.building h3{ margin:0 0 4px; font-size:1rem; }
+.line{ font-size:.9rem; line-height:1.7; }
+.line b{ margin-left:auto; }
+.missing b{ color:#ff8a78; }
+.enough b{ color:#6fd598; }
 .spacer{ flex:1; }
 button{
   font:inherit; color:inherit; background:transparent; cursor:pointer;
@@ -41,38 +51,32 @@ button:hover{ border-color:var(--muted); }
 button[aria-pressed="true"]{ border-color:var(--accent); background:#f2b84b1f; }
 button:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
 kbd{ font:600 .75rem ui-monospace,monospace; border:1px solid var(--line); border-radius:4px; padding:1px 5px; margin-right:6px; color:var(--muted); }
-#stock{ display:flex; flex-direction:column; gap:6px; }
-#inventory{ display:flex; flex-wrap:wrap; gap:10px; }
-/* Platz bleibt immer reserviert, damit das Spielfeld beim Werkzeugwechsel nicht springt */
-#cost{ visibility:hidden; color:var(--muted); font-size:.9rem; min-height:1.3em; }
-#cost.show{ visibility:visible; }
-#cost .missing{ color:#ff8a78; }
-#cost .enough{ color:#6fd598; }
-main{ flex:1; min-height:0; position:relative; }
+main{ flex:1; min-width:0; position:relative; }
 canvas{ position:absolute; inset:0; width:100%; height:100%; touch-action:manipulation; cursor:pointer; }
-#hint{ color:var(--muted); font-size:.9rem; width:100%; }
+#hint{ color:var(--muted); font-size:.9rem; margin:auto 0 0; padding-top:12px; }
 </style>
 </head>
 <body>
 
 <header>
   <h1>Minergame</h1>
-  <div id="stock">
-    <div id="inventory"></div>
-    <div id="cost"></div>
-  </div>
+  <button type="button" data-tool="mine" aria-pressed="true"><kbd>1</kbd>Abbauen</button>
+  <button type="button" data-tool="miner" aria-pressed="false"><kbd>2</kbd>Miner bauen</button>
+  <button type="button" data-tool="remove" aria-pressed="false"><kbd>3</kbd>Abreißen</button>
   <span class="spacer"></span>
   <button id="reset" type="button">Neu starten</button>
 </header>
 
-<main><canvas id="map" aria-label="Spielfeld"></canvas></main>
-
-<footer>
-  <button type="button" data-tool="mine" aria-pressed="true"><kbd>1</kbd>Abbauen</button>
-  <button type="button" data-tool="miner" aria-pressed="false"><kbd>2</kbd>Miner bauen</button>
-  <button type="button" data-tool="remove" aria-pressed="false"><kbd>3</kbd>Abreißen</button>
-  <span id="hint" aria-live="polite"></span>
-</footer>
+<div id="layout">
+  <aside>
+    <h2>Inventar</h2>
+    <div id="inventory" style="display:contents"></div>
+    <h2>Baukosten</h2>
+    <div id="buildings" style="display:contents"></div>
+    <p id="hint" aria-live="polite"></p>
+  </aside>
+  <main><canvas id="map" aria-label="Spielfeld"></canvas></main>
+</div>
 
 <script>
 "use strict";
@@ -202,6 +206,15 @@ for (const [key, r] of Object.entries(RESOURCES)) {
   $("inventory").appendChild(el);
 }
 
+// Jedes Gebäude in dieser Liste erscheint links unter "Baukosten"
+const BUILDINGS = [{ id: "miner", name: "Miner", cost: () => minerCost() }];
+for (const b of BUILDINGS) {
+  const el = document.createElement("div");
+  el.className = "building";
+  el.innerHTML = `<h3>${b.name}</h3><div id="c-${b.id}"></div>`;
+  $("buildings").appendChild(el);
+}
+
 let hintTimer;
 function setHint(text) {
   $("hint").textContent = text;
@@ -221,15 +234,16 @@ function updateUI() {
     const n = Object.keys(state.miners).filter(i => state.map[i] === key).length;
     $("r-" + key).textContent = n ? "+" + (n / MINER.interval).toLocaleString("de-DE") + "/s" : "";
   }
-  $("cost").innerHTML = "Miner kostet: " + Object.entries(minerCost())
-    .map(([k, v]) => `<span class="${state.inv[k] < v ? "missing" : "enough"}">${v} ${RESOURCES[k].name}</span>`)
-    .join(" · ");
+  for (const b of BUILDINGS) {
+    $("c-" + b.id).innerHTML = Object.entries(b.cost())
+      .map(([k, v]) => `<div class="line ${state.inv[k] < v ? "missing" : "enough"}"><span class="dot" style="background:${RESOURCES[k].color}"></span>${RESOURCES[k].name}<b>${v}</b></div>`)
+      .join("");
+  }
 }
 
 function setTool(name) {
   tool = name;
   document.querySelectorAll("[data-tool]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === name));
-  $("cost").classList.toggle("show", name === "miner");
 }
 document.querySelectorAll("[data-tool]").forEach(b => b.addEventListener("click", () => setTool(b.dataset.tool)));
 addEventListener("keydown", e => {

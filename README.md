@@ -8,6 +8,7 @@ Ein ruhiges Mining- und Automatisierungsspiel für den Browser (PC, auch iPad).
 ## Steuerung
 - `1` Abbauen, `2` Miner bauen, `3` Abreißen
 - Rechtsklick oder `Esc`: zurück zum Abbauen
+- Links: Inventar und Baukosten
 
 Der Spielstand wird im Browser gespeichert. Es gibt keinen Offline-Ertrag.
 
