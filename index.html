@@ -128,7 +128,7 @@ const TOWER = {
   growth: 1.15,
   radius: 5,         // Felder
   cooldown: 0.8,     // Sekunden zwischen zwei Schüssen
-  damage: { stone: 1, iron: 2, ironBar: 5 },   // ein Schuss verbraucht 1 Stück Munition
+  damage: { stone: 1, iron: 2, copper: 2, ironBar: 5, copperBar: 5 },   // ein Schuss verbraucht 1 Stück Munition
 };
 const HITS = { miners: 10, furnaces: 15, towers: 25 };  // Treffer, bis ein Gebäude zerstört ist
 const REGEN = { delay: 5, rate: 1 };                    // nach 5 s Ruhe heilt 1 Treffer pro Sekunde
@@ -259,7 +259,7 @@ function act(i) {
     state.towers[i] = { ammo: "stone", cooldown: 0 };
     setHint("Turm gebaut. Er schießt mit Stein. Mit Werkzeug 1 anklicken, um umzustellen.");
   } else if (tool === "mine" && tower) {
-    const order = ["stone", "iron", "ironBar", null];
+    const order = [...Object.keys(TOWER.damage), null];
     tower.ammo = order[(order.indexOf(tower.ammo) + 1) % order.length];
     setHint(tower.ammo ? `Turm schießt mit ${RESOURCES[tower.ammo].name} (Schaden ${TOWER.damage[tower.ammo]}).` : "Turm ist aus.");
   } else if (tool === "remove" && furnace) {
@@ -498,7 +498,7 @@ for (const [key, r] of Object.entries(RESOURCES)) {
 const BUILDINGS = [
   { id: "miner", name: "Miner", cost: () => minerCost() },
   { id: "furnace", name: "Ofen", note: "2 Erz + 1 Kohle = 1 Barren", cost: () => furnaceCost() },
-  { id: "tower", name: "Turm", note: "1 Stein, Eisen oder E-Barren je Schuss", cost: () => towerCost() },
+  { id: "tower", name: "Turm", note: "1 Munition je Schuss: Stein, Erz oder Barren", cost: () => towerCost() },
 ];
 for (const b of BUILDINGS) {
   const el = document.createElement("div");

@@ -10,7 +10,7 @@ Ein ruhiges Mining- und Automatisierungsspiel für den Browser (PC, auch iPad).
 - Rechtsklick oder `Esc`: zurück zum Abbauen
 - Links: Inventar und Baukosten
 - Ofen mit Werkzeug `1` anklicken: Eisen, Kupfer oder Aus
-- Turm mit Werkzeug `1` anklicken: Stein, Eisen, Eisenbarren oder Aus
+- Turm mit Werkzeug `1` anklicken: Stein, Eisen, Kupfer, Eisenbarren, Kupferbarren oder Aus
 
 ## Verteidigung
 Ab 5 Gebäuden greifen Gegner in Wellen an. Gebäude heilen sich, wenn sie 5 Sekunden nicht getroffen werden.
