@@ -62,7 +62,8 @@ canvas{ position:absolute; inset:0; width:100%; height:100%; touch-action:manipu
   <h1>Minergame</h1>
   <button type="button" data-tool="mine" aria-pressed="true"><kbd>1</kbd>Abbauen</button>
   <button type="button" data-tool="miner" aria-pressed="false"><kbd>2</kbd>Miner bauen</button>
-  <button type="button" data-tool="remove" aria-pressed="false"><kbd>3</kbd>Abreißen</button>
+  <button type="button" data-tool="upgrade" aria-pressed="false"><kbd>3</kbd>Upgraden</button>
+  <button type="button" data-tool="remove" aria-pressed="false"><kbd>4</kbd>Abreißen</button>
   <span class="spacer"></span>
   <button id="reset" type="button">Neu starten</button>
 </header>
@@ -90,7 +91,12 @@ const RESOURCES = {
 const MINER = {
   baseCost: { iron: 8, copper: 4, stone: 6 },
   growth: 1.15,      // jeder weitere Miner wird etwas teurer
-  interval: 2,       // Sekunden pro Rohstoff
+  // Stufen: Sekunden pro Rohstoff und Preis für das Upgrade auf diese Stufe
+  levels: [
+    { interval: 2 },
+    { interval: 1,   cost: { iron: 20, copper: 15, stone: 10 } },
+    { interval: 0.5, cost: { iron: 60, copper: 45, stone: 30 } },
+  ],
 };
 const COLS = 24, ROWS = 14;
 const SAVE_KEY = "minergame-save";
@@ -149,21 +155,40 @@ function minerCost(count = minerCount()) {
 }
 const canAfford = cost => Object.entries(cost).every(([k, v]) => state.inv[k] >= v);
 
+// ältere Spielstände kennen noch keine Stufe
+const levelOf = miner => miner.level || 1;
+const intervalOf = miner => MINER.levels[levelOf(miner) - 1].interval;
+const upgradeCost = miner => miner && MINER.levels[levelOf(miner)]?.cost;
+function pay(cost) { for (const [k, v] of Object.entries(cost)) state.inv[k] -= v; }
+function refund(cost) { for (const [k, v] of Object.entries(cost)) state.inv[k] += v; }
+
 function act(i) {
   const type = state.map[i];
   if (tool === "remove") {
     if (!state.miners[i]) return setHint("Hier steht kein Miner.");
+    const level = levelOf(state.miners[i]);
     delete state.miners[i];
-    // volle Erstattung des zuletzt bezahlten Preises
-    for (const [k, v] of Object.entries(minerCost())) state.inv[k] += v;
+    // volle Erstattung: zuletzt bezahlter Baupreis und alle Upgrades
+    refund(minerCost());
+    MINER.levels.slice(1, level).forEach(l => refund(l.cost));
     setHint("Miner abgerissen, Kosten erstattet.");
+  } else if (tool === "upgrade") {
+    const miner = state.miners[i];
+    if (!miner) return setHint("Hier steht kein Miner.");
+    const cost = upgradeCost(miner);
+    if (!cost) return setHint("Dieser Miner hat schon die höchste Stufe.");
+    if (!canAfford(cost)) return setHint("Dafür fehlen noch Rohstoffe.");
+    pay(cost);
+    miner.level = levelOf(miner) + 1;
+    pulses.set(i, 1);
+    setHint(`Miner ist jetzt Stufe ${miner.level}.`);
   } else if (tool === "miner") {
     if (!type) return setHint("Miner kannst du nur auf Vorkommen setzen.");
     if (state.miners[i]) return setHint("Hier steht schon ein Miner.");
     const cost = minerCost();
     if (!canAfford(cost)) return setHint("Dafür fehlen noch Rohstoffe.");
-    for (const [k, v] of Object.entries(cost)) state.inv[k] -= v;
-    state.miners[i] = { progress: 0 };
+    pay(cost);
+    state.miners[i] = { progress: 0, level: 1 };
     setHint("Miner gebaut.");
   } else {
     if (!type) return setHint("Hier gibt es nichts abzubauen.");
@@ -182,7 +207,7 @@ function gain(i, type) {
 function tick(dt) {
   let changed = false;
   for (const [i, miner] of Object.entries(state.miners)) {
-    miner.progress += dt / MINER.interval;
+    miner.progress += dt / intervalOf(miner);
     while (miner.progress >= 1) {
       miner.progress -= 1;
       gain(Number(i), state.map[i]);
@@ -207,7 +232,10 @@ for (const [key, r] of Object.entries(RESOURCES)) {
 }
 
 // Jedes Gebäude in dieser Liste erscheint links unter "Baukosten"
-const BUILDINGS = [{ id: "miner", name: "Miner", cost: () => minerCost() }];
+const BUILDINGS = [
+  { id: "miner", name: "Miner", cost: () => minerCost() },
+  ...MINER.levels.slice(1).map((l, n) => ({ id: "up" + (n + 2), name: "Upgrade Stufe " + (n + 2), cost: () => l.cost })),
+];
 for (const b of BUILDINGS) {
   const el = document.createElement("div");
   el.className = "building";
@@ -231,8 +259,10 @@ function showDefaultHint() {
 function updateUI() {
   for (const key of Object.keys(RESOURCES)) {
     $("n-" + key).textContent = state.inv[key];
-    const n = Object.keys(state.miners).filter(i => state.map[i] === key).length;
-    $("r-" + key).textContent = n ? "+" + (n / MINER.interval).toLocaleString("de-DE") + "/s" : "";
+    const rate = Object.entries(state.miners)
+      .filter(([i]) => state.map[i] === key)
+      .reduce((sum, [, m]) => sum + 1 / intervalOf(m), 0);
+    $("r-" + key).textContent = rate ? "+" + rate.toLocaleString("de-DE") + "/s" : "";
   }
   for (const b of BUILDINGS) {
     $("c-" + b.id).innerHTML = Object.entries(b.cost())
@@ -248,7 +278,7 @@ function setTool(name) {
 document.querySelectorAll("[data-tool]").forEach(b => b.addEventListener("click", () => setTool(b.dataset.tool)));
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  const name = { "1": "mine", "2": "miner", "3": "remove", "Escape": "mine" }[e.key];
+  const name = { "1": "mine", "2": "miner", "3": "upgrade", "4": "remove", "Escape": "mine" }[e.key];
   if (name) setTool(name);
 });
 $("reset").addEventListener("click", () => {
@@ -301,10 +331,11 @@ function draw(time, dt) {
     const x = offX + (hover % COLS) * size, y = offY + Math.floor(hover / COLS) * size;
     const ok = tool === "remove" ? !!state.miners[hover]
       : tool === "miner" ? !!state.map[hover] && !state.miners[hover] && canAfford(minerCost())
+      : tool === "upgrade" ? !!upgradeCost(state.miners[hover]) && canAfford(upgradeCost(state.miners[hover]))
       : !!state.map[hover];
     let color = !ok ? "#6b7282" : tool === "remove" ? "#ff8a78" : "#f2b84b";
-    if (tool === "miner") {
-      // grün: hier kann jetzt gebaut werden, rot: Rohstoffe fehlen oder Feld ungeeignet
+    if (tool === "miner" || tool === "upgrade") {
+      // grün: hier kann jetzt gebaut oder verbessert werden, rot: Rohstoffe fehlen oder Feld ungeeignet
       color = ok ? "#4cd08c" : "#ff6b5e";
       ctx.fillStyle = color + "40";
       ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
@@ -377,7 +408,7 @@ function drawMiner(x, y, miner, type, time) {
   ctx.arc(0, 0, size * 0.28, -Math.PI / 2, -Math.PI / 2 + miner.progress * Math.PI * 2);
   ctx.stroke();
   // drehender Bohrer
-  ctx.rotate(time * 4);
+  ctx.rotate(time * 4 * levelOf(miner));
   ctx.strokeStyle = "#e9ebf1";
   ctx.beginPath();
   for (let n = 0; n < 3; n++) {
@@ -386,6 +417,16 @@ function drawMiner(x, y, miner, type, time) {
   }
   ctx.stroke();
   ctx.restore();
+  // Stufe als gelbe Punkte am unteren Rand
+  const level = levelOf(miner);
+  if (level > 1) {
+    ctx.fillStyle = "#f2b84b";
+    for (let n = 0; n < level; n++) {
+      ctx.beginPath();
+      ctx.arc(x + c + (n - (level - 1) / 2) * size * 0.17, y + size * 0.84, Math.max(1.5, size * 0.055), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 }
 
 // ---------- Schleifen ----------

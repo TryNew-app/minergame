@@ -6,7 +6,7 @@ Ein ruhiges Mining- und Automatisierungsspiel für den Browser (PC, auch iPad).
 `index.html` im Browser öffnen oder über GitHub Pages: https://trynew-app.github.io/minergame/
 
 ## Steuerung
-- `1` Abbauen, `2` Miner bauen, `3` Abreißen
+- `1` Abbauen, `2` Miner bauen, `3` Upgraden, `4` Abreißen
 - Rechtsklick oder `Esc`: zurück zum Abbauen
 - Links: Inventar und Baukosten
 
