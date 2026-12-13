@@ -25,22 +25,25 @@ header{
 h1{ font-size:1.1rem; margin:0 12px 0 0; }
 #layout{ flex:1; min-height:0; display:flex; }
 aside{
-  width:220px; flex:none; overflow-y:auto; background:var(--panel); border-right:1px solid var(--line);
-  padding:14px; padding-bottom:calc(14px + env(safe-area-inset-bottom));
-  display:flex; flex-direction:column; gap:8px; font-variant-numeric:tabular-nums;
+  width:232px; flex:none; overflow-y:auto; background:var(--panel); border-right:1px solid var(--line);
+  padding:12px; padding-bottom:calc(12px + env(safe-area-inset-bottom));
+  display:flex; flex-direction:column; gap:5px; font-variant-numeric:tabular-nums;
 }
-h2{ margin:8px 0 0; font-size:.75rem; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+h2{ margin:6px 0 0; font-size:.72rem; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
 h2:first-child{ margin-top:0; }
-.res, .building{ border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
-.res, .line{ display:flex; align-items:center; gap:8px; }
-.dot{ width:12px; height:12px; border-radius:3px; flex:none; }
-.res b{ margin-left:auto; font-size:1.1rem; }
-.res small{ color:var(--muted); min-width:44px; text-align:right; }
-.building h3{ margin:0 0 4px; font-size:1rem; }
-.line{ font-size:.9rem; line-height:1.7; }
-.line b{ margin-left:auto; }
-.missing b{ color:#ff8a78; }
-.enough b{ color:#6fd598; }
+.res, .building{ border:1px solid var(--line); border-radius:8px; }
+.res{ display:flex; align-items:center; gap:6px; padding:3px 8px; font-size:.92rem; white-space:nowrap; }
+.dot{ width:11px; height:11px; border-radius:3px; flex:none; }
+.dot.bar{ width:15px; height:8px; border-radius:2px; margin:0 -2px; }
+.res b{ margin-left:auto; }
+.res small{ color:var(--muted); min-width:40px; text-align:right; font-size:.8rem; }
+.building{ padding:5px 10px; }
+.building h3{ margin:0; font-size:.9rem; }
+.building p{ margin:0; font-size:.75rem; color:var(--muted); }
+.chips{ display:flex; flex-wrap:wrap; column-gap:10px; font-size:.82rem; line-height:1.6; }
+.chip{ display:flex; align-items:center; gap:5px; }
+.missing{ color:#ff8a78; }
+.enough{ color:#6fd598; }
 .spacer{ flex:1; }
 button{
   font:inherit; color:inherit; background:transparent; cursor:pointer;
@@ -62,8 +65,9 @@ canvas{ position:absolute; inset:0; width:100%; height:100%; touch-action:manipu
   <h1>Minergame</h1>
   <button type="button" data-tool="mine" aria-pressed="true"><kbd>1</kbd>Abbauen</button>
   <button type="button" data-tool="miner" aria-pressed="false"><kbd>2</kbd>Miner bauen</button>
-  <button type="button" data-tool="upgrade" aria-pressed="false"><kbd>3</kbd>Upgraden</button>
-  <button type="button" data-tool="remove" aria-pressed="false"><kbd>4</kbd>Abreißen</button>
+  <button type="button" data-tool="furnace" aria-pressed="false"><kbd>3</kbd>Ofen bauen</button>
+  <button type="button" data-tool="upgrade" aria-pressed="false"><kbd>4</kbd>Upgraden</button>
+  <button type="button" data-tool="remove" aria-pressed="false"><kbd>5</kbd>Abreißen</button>
   <span class="spacer"></span>
   <button id="reset" type="button">Neu starten</button>
 </header>
@@ -87,6 +91,18 @@ const RESOURCES = {
   iron:   { name: "Eisen",  color: "#9fb8d6" },
   copper: { name: "Kupfer", color: "#e0894f" },
   stone:  { name: "Stein",  color: "#a8a69d" },
+  coal:   { name: "Kohle",  color: "#8b90a0" },
+  ironBar:   { name: "Eisenbarren",  short: "E-Barren", color: "#d6e6fa", bar: true },
+  copperBar: { name: "Kupferbarren", short: "K-Barren", color: "#ffb47d", bar: true },
+};
+const FURNACE = {
+  baseCost: { stone: 20, iron: 10 },
+  growth: 1.15,
+  interval: 3,       // Sekunden pro Barren
+  recipes: {
+    iron:   { in: { iron: 2, coal: 1 },   out: "ironBar" },
+    copper: { in: { copper: 2, coal: 1 }, out: "copperBar" },
+  },
 };
 const MINER = {
   baseCost: { iron: 8, copper: 4, stone: 6 },
@@ -96,6 +112,7 @@ const MINER = {
     { interval: 2 },
     { interval: 1,   cost: { iron: 20, copper: 15, stone: 10 } },
     { interval: 0.5, cost: { iron: 60, copper: 45, stone: 30 } },
+    { interval: 0.25, cost: { ironBar: 20, copperBar: 15 } },
   ],
 };
 const COLS = 24, ROWS = 14;
@@ -124,18 +141,46 @@ function newMap() {
       patch.push([nx, ny]);
     }
   });
+  addCoal(map);
   return map;
+}
+// Zwei Kohlevorkommen auf freien Feldern (auch für Spielstände von vor der Kohle)
+function addCoal(map, blocked = {}) {
+  const free = i => !map[i] && !blocked[i];
+  for (let p = 0; p < 2; p++) {
+    const start = map.map((_, i) => i).filter(free);
+    if (!start.length) return;
+    const patch = [start[rand(start.length)]];
+    map[patch[0]] = "coal";
+    const size = 7 + rand(4);
+    for (let tries = 0; patch.length < size && tries < 200; tries++) {
+      const from = patch[rand(patch.length)];
+      const [dx, dy] = [[1,0],[-1,0],[0,1],[0,-1]][rand(4)];
+      const nx = from % COLS + dx, ny = Math.floor(from / COLS) + dy;
+      const i = ny * COLS + nx;
+      if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS || !free(i)) continue;
+      map[i] = "coal";
+      patch.push(i);
+    }
+  }
 }
 function rand(n) { return Math.floor(Math.random() * n); }
 
+const emptyInventory = () => Object.fromEntries(Object.keys(RESOURCES).map(k => [k, 0]));
 function newState() {
-  return { version: 1, map: newMap(), miners: {}, inv: { iron: 0, copper: 0, stone: 0 } };
+  return { version: 1, map: newMap(), miners: {}, furnaces: {}, inv: emptyInventory() };
 }
 
 function loadState() {
   try {
     const s = JSON.parse(localStorage.getItem(SAVE_KEY));
-    if (s && s.version === 1 && s.map.length === COLS * ROWS) return s;
+    if (s && s.version === 1 && s.map.length === COLS * ROWS) {
+      // ältere Spielstände um Neues ergänzen
+      s.inv = { ...emptyInventory(), ...s.inv };
+      s.furnaces ||= {};
+      if (!s.map.includes("coal")) addCoal(s.map, s.furnaces);
+      return s;
+    }
   } catch (e) { /* kein oder defekter Spielstand */ }
   return newState();
 }
@@ -153,6 +198,11 @@ function minerCost(count = minerCount()) {
   for (const [k, v] of Object.entries(MINER.baseCost)) cost[k] = Math.round(v * MINER.growth ** count);
   return cost;
 }
+function furnaceCost(count = Object.keys(state.furnaces).length) {
+  const cost = {};
+  for (const [k, v] of Object.entries(FURNACE.baseCost)) cost[k] = Math.round(v * FURNACE.growth ** count);
+  return cost;
+}
 const canAfford = cost => Object.entries(cost).every(([k, v]) => state.inv[k] >= v);
 
 // ältere Spielstände kennen noch keine Stufe
@@ -164,8 +214,14 @@ function refund(cost) { for (const [k, v] of Object.entries(cost)) state.inv[k] 
 
 function act(i) {
   const type = state.map[i];
-  if (tool === "remove") {
-    if (!state.miners[i]) return setHint("Hier steht kein Miner.");
+  const furnace = state.furnaces[i];
+  if (tool === "remove" && furnace) {
+    delete state.furnaces[i];
+    refund(furnaceCost());
+    if (furnace.busy) refund(FURNACE.recipes[furnace.busy].in);
+    setHint("Ofen abgerissen, Kosten erstattet.");
+  } else if (tool === "remove") {
+    if (!state.miners[i]) return setHint("Hier gibt es nichts abzureißen.");
     const level = levelOf(state.miners[i]);
     delete state.miners[i];
     // volle Erstattung: zuletzt bezahlter Baupreis und alle Upgrades
@@ -182,6 +238,14 @@ function act(i) {
     miner.level = levelOf(miner) + 1;
     pulses.set(i, 1);
     setHint(`Miner ist jetzt Stufe ${miner.level}.`);
+  } else if (tool === "furnace") {
+    if (type) return setHint("Öfen kommen auf leere Felder.");
+    if (furnace) return setHint("Hier steht schon ein Ofen.");
+    const cost = furnaceCost();
+    if (!canAfford(cost)) return setHint("Dafür fehlen noch Rohstoffe.");
+    pay(cost);
+    state.furnaces[i] = { recipe: "iron", busy: null, progress: 0 };
+    setHint("Ofen gebaut. Er schmilzt Eisen. Mit Werkzeug 1 anklicken, um umzustellen.");
   } else if (tool === "miner") {
     if (!type) return setHint("Miner kannst du nur auf Vorkommen setzen.");
     if (state.miners[i]) return setHint("Hier steht schon ein Miner.");
@@ -190,6 +254,10 @@ function act(i) {
     pay(cost);
     state.miners[i] = { progress: 0, level: 1 };
     setHint("Miner gebaut.");
+  } else if (furnace) {
+    // Klick mit "Abbauen" schaltet den Ofen um: Eisen → Kupfer → Aus
+    furnace.recipe = furnace.recipe === "iron" ? "copper" : furnace.recipe === "copper" ? null : "iron";
+    setHint(furnace.recipe ? `Ofen schmilzt jetzt ${RESOURCES[furnace.recipe].name}.` : "Ofen ist aus.");
   } else {
     if (!type) return setHint("Hier gibt es nichts abzubauen.");
     gain(i, type);
@@ -214,7 +282,34 @@ function tick(dt) {
       changed = true;
     }
   }
+  for (const [i, furnace] of Object.entries(state.furnaces))
+    if (smelt(Number(i), furnace, dt)) changed = true;
   if (changed) updateUI();
+}
+
+// Rohstoffe werden beim Start eines Barrens entnommen. Gibt true zurück, wenn sich das Inventar ändert.
+function smelt(i, furnace, time) {
+  let changed = false;
+  while (true) {
+    if (!furnace.busy) {
+      const recipe = FURNACE.recipes[furnace.recipe];
+      if (!recipe || !canAfford(recipe.in)) return changed;
+      pay(recipe.in);
+      furnace.busy = furnace.recipe;
+      furnace.progress = 0;
+      changed = true;
+    }
+    const need = (1 - furnace.progress) * FURNACE.interval;
+    if (time < need) {
+      furnace.progress += time / FURNACE.interval;
+      return changed;
+    }
+    time -= need;
+    gain(i, FURNACE.recipes[furnace.busy].out);
+    furnace.busy = null;
+    furnace.progress = 0;
+    changed = true;
+  }
 }
 
 // ---------- Oberfläche ----------
@@ -224,22 +319,24 @@ const floaters = [];
 const pulses = new Map();
 const $ = id => document.getElementById(id);
 
+const dot = r => `<span class="dot${r.bar ? " bar" : ""}" style="background:${r.color}"></span>`;
 for (const [key, r] of Object.entries(RESOURCES)) {
   const el = document.createElement("div");
   el.className = "res";
-  el.innerHTML = `<span class="dot" style="background:${r.color}"></span>${r.name}<b id="n-${key}"></b><small id="r-${key}"></small>`;
+  el.innerHTML = `${dot(r)}${r.name}<b id="n-${key}"></b><small id="r-${key}"></small>`;
   $("inventory").appendChild(el);
 }
 
 // Jedes Gebäude in dieser Liste erscheint links unter "Baukosten"
 const BUILDINGS = [
   { id: "miner", name: "Miner", cost: () => minerCost() },
-  ...MINER.levels.slice(1).map((l, n) => ({ id: "up" + (n + 2), name: "Upgrade Stufe " + (n + 2), cost: () => l.cost })),
+  { id: "furnace", name: "Ofen", note: "2 Erz + 1 Kohle = 1 Barren", cost: () => furnaceCost() },
+  ...MINER.levels.slice(1).map((l, n) => ({ id: "up" + (n + 2), name: "Miner Stufe " + (n + 2), cost: () => l.cost })),
 ];
 for (const b of BUILDINGS) {
   const el = document.createElement("div");
   el.className = "building";
-  el.innerHTML = `<h3>${b.name}</h3><div id="c-${b.id}"></div>`;
+  el.innerHTML = `<h3>${b.name}</h3>${b.note ? `<p>${b.note}</p>` : ""}<div class="chips" id="c-${b.id}"></div>`;
   $("buildings").appendChild(el);
 }
 
@@ -251,6 +348,8 @@ function setHint(text) {
 }
 function showDefaultHint() {
   const cost = minerCost(0);
+  if (minerCount() > 0 && !Object.keys(state.furnaces).length)
+    return $("hint").textContent = "Baue einen Ofen auf ein leeres Feld und fördere Kohle für Barren.";
   $("hint").textContent = minerCount() === 0
     ? `Klicke auf ein Vorkommen und sammle ${Object.entries(cost).map(([k, v]) => v + " " + RESOURCES[k].name).join(", ")} für deinen ersten Miner.`
     : "Jeder Miner liefert automatisch ins Inventar.";
@@ -259,14 +358,16 @@ function showDefaultHint() {
 function updateUI() {
   for (const key of Object.keys(RESOURCES)) {
     $("n-" + key).textContent = state.inv[key];
-    const rate = Object.entries(state.miners)
+    let rate = Object.entries(state.miners)
       .filter(([i]) => state.map[i] === key)
       .reduce((sum, [, m]) => sum + 1 / intervalOf(m), 0);
-    $("r-" + key).textContent = rate ? "+" + rate.toLocaleString("de-DE") + "/s" : "";
+    for (const f of Object.values(state.furnaces))
+      if (f.busy && FURNACE.recipes[f.busy].out === key) rate += 1 / FURNACE.interval;
+    $("r-" + key).textContent = rate ? "+" + rate.toLocaleString("de-DE", { maximumFractionDigits: 1 }) + "/s" : "";
   }
   for (const b of BUILDINGS) {
     $("c-" + b.id).innerHTML = Object.entries(b.cost())
-      .map(([k, v]) => `<div class="line ${state.inv[k] < v ? "missing" : "enough"}"><span class="dot" style="background:${RESOURCES[k].color}"></span>${RESOURCES[k].name}<b>${v}</b></div>`)
+      .map(([k, v]) => `<span class="chip ${state.inv[k] < v ? "missing" : "enough"}">${dot(RESOURCES[k])}${v} ${RESOURCES[k].short || RESOURCES[k].name}</span>`)
       .join("");
   }
 }
@@ -278,7 +379,7 @@ function setTool(name) {
 document.querySelectorAll("[data-tool]").forEach(b => b.addEventListener("click", () => setTool(b.dataset.tool)));
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  const name = { "1": "mine", "2": "miner", "3": "upgrade", "4": "remove", "Escape": "mine" }[e.key];
+  const name = { "1": "mine", "2": "miner", "3": "furnace", "4": "upgrade", "5": "remove", "Escape": "mine" }[e.key];
   if (name) setTool(name);
 });
 $("reset").addEventListener("click", () => {
@@ -325,16 +426,18 @@ function draw(time, dt) {
     const type = state.map[i];
     if (type) drawOre(x, y, i, type, time);
     if (state.miners[i]) drawMiner(x, y, state.miners[i], state.map[i], time);
+    if (state.furnaces[i]) drawFurnace(x, y, i, state.furnaces[i], time);
   }
 
   if (hover >= 0) {
     const x = offX + (hover % COLS) * size, y = offY + Math.floor(hover / COLS) * size;
-    const ok = tool === "remove" ? !!state.miners[hover]
+    const ok = tool === "remove" ? !!(state.miners[hover] || state.furnaces[hover])
+      : tool === "furnace" ? !state.map[hover] && !state.furnaces[hover] && canAfford(furnaceCost())
       : tool === "miner" ? !!state.map[hover] && !state.miners[hover] && canAfford(minerCost())
       : tool === "upgrade" ? !!upgradeCost(state.miners[hover]) && canAfford(upgradeCost(state.miners[hover]))
-      : !!state.map[hover];
+      : !!(state.map[hover] || state.furnaces[hover]);
     let color = !ok ? "#6b7282" : tool === "remove" ? "#ff8a78" : "#f2b84b";
-    if (tool === "miner" || tool === "upgrade") {
+    if (tool === "miner" || tool === "furnace" || tool === "upgrade") {
       // grün: hier kann jetzt gebaut oder verbessert werden, rot: Rohstoffe fehlen oder Feld ungeeignet
       color = ok ? "#4cd08c" : "#ff6b5e";
       ctx.fillStyle = color + "40";
@@ -372,7 +475,14 @@ function drawOre(x, y, i, type, time) {
   [[-0.2, -0.14, 0.14], [0.2, -0.02, 0.11], [-0.04, 0.22, 0.12]].forEach(([dx, dy, r], n) => {
     const cx = dx * s, cy = dy * s, rr = r * s;
     ctx.beginPath();
-    if (type === "iron") {
+    if (type === "coal") {
+      // Kohle: dunkle Dreiecke mit hellem Rand
+      ctx.moveTo(cx, cy - rr * 1.15); ctx.lineTo(cx + rr * 1.1, cy + rr * 0.8); ctx.lineTo(cx - rr * 1.1, cy + rr * 0.8); ctx.closePath();
+      ctx.fillStyle = "#07080a"; ctx.fill();
+      ctx.lineWidth = 1; ctx.strokeStyle = color; ctx.stroke();
+      ctx.beginPath();
+      ctx.fillStyle = color;
+    } else if (type === "iron") {
       ctx.moveTo(cx, cy - rr); ctx.lineTo(cx + rr, cy); ctx.lineTo(cx, cy + rr); ctx.lineTo(cx - rr, cy); ctx.closePath();
     } else if (type === "copper") {
       ctx.arc(cx, cy, rr * 0.85, 0, Math.PI * 2);
@@ -427,6 +537,40 @@ function drawMiner(x, y, miner, type, time) {
       ctx.fill();
     }
   }
+}
+
+function drawFurnace(x, y, i, furnace, time) {
+  const c = size / 2;
+  const pulse = pulses.get(i) || 0;
+  ctx.save();
+  ctx.translate(x + c, y + c);
+  ctx.fillStyle = "#5a4a45";
+  ctx.beginPath();
+  ctx.roundRect(-size * 0.4, -size * 0.4, size * 0.8, size * 0.8, [size * 0.3, size * 0.3, size * 0.08, size * 0.08]);
+  ctx.fill();
+  // Feuerloch: flackert beim Schmelzen
+  const flicker = furnace.busy ? 0.75 + Math.sin(time * 11 + i) * 0.15 + Math.sin(time * 23 + i * 3) * 0.1 : 0;
+  ctx.fillStyle = "#17120f";
+  ctx.fillRect(-size * 0.2, -size * 0.04, size * 0.4, size * 0.26);
+  if (furnace.busy) {
+    ctx.globalAlpha = flicker;
+    ctx.fillStyle = "#ff9a3c";
+    ctx.fillRect(-size * 0.16, size * (0.2 - 0.2 * flicker), size * 0.32, size * 0.2 * flicker);
+    ctx.globalAlpha = 1;
+  }
+  // oben: Farbe des Rezepts, grau = aus
+  ctx.fillStyle = furnace.recipe ? RESOURCES[furnace.recipe].color : "#6b7282";
+  ctx.fillRect(-size * 0.14, -size * (0.25 + pulse * 0.05), size * 0.28, size * 0.1);
+  // Fortschrittsbalken
+  if (furnace.busy) ctx.fillRect(-size * 0.3, size * 0.29, size * 0.6 * furnace.progress, Math.max(2, size * 0.06));
+  // Ausrufezeichen, wenn Rohstoffe fehlen
+  else if (furnace.recipe) {
+    ctx.fillStyle = "#ff8a78";
+    ctx.textAlign = "center";
+    ctx.font = `700 ${size * 0.34}px system-ui,sans-serif`;
+    ctx.fillText("!", size * 0.29, -size * 0.12);
+  }
+  ctx.restore();
 }
 
 // ---------- Schleifen ----------
