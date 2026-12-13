@@ -25,7 +25,7 @@ header{
 h1{ font-size:1.1rem; margin:0 12px 0 0; }
 #layout{ flex:1; min-height:0; display:flex; }
 aside{
-  width:232px; flex:none; overflow-y:auto; background:var(--panel); border-right:1px solid var(--line);
+  width:260px; flex:none; overflow-y:auto; background:var(--panel); border-right:1px solid var(--line);
   padding:12px; padding-bottom:calc(12px + env(safe-area-inset-bottom));
   display:flex; flex-direction:column; gap:5px; font-variant-numeric:tabular-nums;
 }
@@ -36,12 +36,18 @@ h2:first-child{ margin-top:0; }
 .dot{ width:11px; height:11px; border-radius:3px; flex:none; }
 .dot.bar{ width:15px; height:8px; border-radius:2px; margin:0 -2px; }
 .res b{ margin-left:auto; }
-.res small{ color:var(--muted); min-width:40px; text-align:right; font-size:.8rem; }
+.res small{ min-width:32px; text-align:right; font-size:.75rem; }
+.res .in{ color:#6fd598; }
+.res .out{ color:#ff8a78; }
 .building{ padding:5px 10px; }
 .building h3{ margin:0; font-size:.9rem; }
 .building p{ margin:0; font-size:.75rem; color:var(--muted); }
 .chips{ display:flex; flex-wrap:wrap; column-gap:10px; font-size:.82rem; line-height:1.6; }
 .chip{ display:flex; align-items:center; gap:5px; }
+.row{ display:flex; flex-wrap:wrap; column-gap:8px; align-items:center; font-size:.82rem; line-height:1.6; }
+.row em{ font-style:normal; color:var(--muted); min-width:34px; }
+#wave{ color:var(--muted); font-size:.9rem; font-variant-numeric:tabular-nums; }
+#wave.alarm{ color:#ff8a78; font-weight:600; }
 .missing{ color:#ff8a78; }
 .enough{ color:#6fd598; }
 .spacer{ flex:1; }
@@ -64,17 +70,19 @@ canvas{ position:absolute; inset:0; width:100%; height:100%; touch-action:manipu
 <header>
   <h1>Minergame</h1>
   <button type="button" data-tool="mine" aria-pressed="true"><kbd>1</kbd>Abbauen</button>
-  <button type="button" data-tool="miner" aria-pressed="false"><kbd>2</kbd>Miner bauen</button>
-  <button type="button" data-tool="furnace" aria-pressed="false"><kbd>3</kbd>Ofen bauen</button>
-  <button type="button" data-tool="upgrade" aria-pressed="false"><kbd>4</kbd>Upgraden</button>
-  <button type="button" data-tool="remove" aria-pressed="false"><kbd>5</kbd>Abreißen</button>
+  <button type="button" data-tool="miner" aria-pressed="false"><kbd>2</kbd>Miner</button>
+  <button type="button" data-tool="furnace" aria-pressed="false"><kbd>3</kbd>Ofen</button>
+  <button type="button" data-tool="tower" aria-pressed="false"><kbd>4</kbd>Turm</button>
+  <button type="button" data-tool="upgrade" aria-pressed="false"><kbd>5</kbd>Upgraden</button>
+  <button type="button" data-tool="remove" aria-pressed="false"><kbd>6</kbd>Abreißen</button>
   <span class="spacer"></span>
+  <span id="wave"></span>
   <button id="reset" type="button">Neu starten</button>
 </header>
 
 <div id="layout">
   <aside>
-    <h2>Inventar</h2>
+    <h2>Inventar · Zufluss und Verbrauch/s</h2>
     <div id="inventory" style="display:contents"></div>
     <h2>Baukosten</h2>
     <div id="buildings" style="display:contents"></div>
@@ -88,11 +96,11 @@ canvas{ position:absolute; inset:0; width:100%; height:100%; touch-action:manipu
 
 // ---------- Spieldaten (hier kommen später neue Materialien und Gebäude dazu) ----------
 const RESOURCES = {
-  iron:   { name: "Eisen",  color: "#9fb8d6" },
+  iron:   { name: "Eisen",  color: "#3f97ff" },
   copper: { name: "Kupfer", color: "#e0894f" },
   stone:  { name: "Stein",  color: "#a8a69d" },
   coal:   { name: "Kohle",  color: "#8b90a0" },
-  ironBar:   { name: "Eisenbarren",  short: "E-Barren", color: "#d6e6fa", bar: true },
+  ironBar:   { name: "Eisenbarren",  short: "E-Barren", color: "#8fc6ff", bar: true },
   copperBar: { name: "Kupferbarren", short: "K-Barren", color: "#ffb47d", bar: true },
 };
 const FURNACE = {
@@ -115,6 +123,17 @@ const MINER = {
     { interval: 0.25, cost: { ironBar: 20, copperBar: 15 } },
   ],
 };
+const TOWER = {
+  baseCost: { stone: 15, iron: 10 },
+  growth: 1.15,
+  radius: 5,         // Felder
+  cooldown: 0.8,     // Sekunden zwischen zwei Schüssen
+  damage: { stone: 1, iron: 2, ironBar: 5 },   // ein Schuss verbraucht 1 Stück Munition
+};
+const HITS = { miners: 10, furnaces: 15, towers: 25 };  // Treffer, bis ein Gebäude zerstört ist
+const REGEN = { delay: 5, rate: 1 };                    // nach 5 s Ruhe heilt 1 Treffer pro Sekunde
+const WAVES = { startAt: 5, firstDelay: 90, pause: 60, speed: 0.8, hitsPerEnemy: 15 };
+const MARGIN = 2;    // Rand um das Raster, aus dem die Gegner kommen
 const COLS = 24, ROWS = 14;
 const SAVE_KEY = "minergame-save";
 
@@ -167,8 +186,9 @@ function addCoal(map, blocked = {}) {
 function rand(n) { return Math.floor(Math.random() * n); }
 
 const emptyInventory = () => Object.fromEntries(Object.keys(RESOURCES).map(k => [k, 0]));
+function newWave() { return { level: 1, timer: WAVES.firstDelay, started: false }; }
 function newState() {
-  return { version: 1, map: newMap(), miners: {}, furnaces: {}, inv: emptyInventory() };
+  return { version: 1, map: newMap(), miners: {}, furnaces: {}, towers: {}, inv: emptyInventory(), seq: 0, wave: newWave() };
 }
 
 function loadState() {
@@ -178,6 +198,10 @@ function loadState() {
       // ältere Spielstände um Neues ergänzen
       s.inv = { ...emptyInventory(), ...s.inv };
       s.furnaces ||= {};
+      s.towers ||= {};
+      s.seq ||= 0;
+      s.wave ||= newWave();
+      s.wave.timer = Math.max(s.wave.timer, 30);  // nach dem Laden etwas Luft
       if (!s.map.includes("coal")) addCoal(s.map, s.furnaces);
       return s;
     }
@@ -203,6 +227,12 @@ function furnaceCost(count = Object.keys(state.furnaces).length) {
   for (const [k, v] of Object.entries(FURNACE.baseCost)) cost[k] = Math.round(v * FURNACE.growth ** count);
   return cost;
 }
+function towerCost(count = Object.keys(state.towers).length) {
+  const cost = {};
+  for (const [k, v] of Object.entries(TOWER.baseCost)) cost[k] = Math.round(v * TOWER.growth ** count);
+  return cost;
+}
+const occupied = i => !!(state.miners[i] || state.furnaces[i] || state.towers[i]);
 const canAfford = cost => Object.entries(cost).every(([k, v]) => state.inv[k] >= v);
 
 // ältere Spielstände kennen noch keine Stufe
@@ -215,7 +245,24 @@ function refund(cost) { for (const [k, v] of Object.entries(cost)) state.inv[k] 
 function act(i) {
   const type = state.map[i];
   const furnace = state.furnaces[i];
-  if (tool === "remove" && furnace) {
+  const tower = state.towers[i];
+  if (tool === "remove" && tower) {
+    delete state.towers[i];
+    refund(towerCost());
+    setHint("Turm abgerissen, Kosten erstattet.");
+  } else if (tool === "tower") {
+    if (type) return setHint("Türme kommen auf leere Felder.");
+    if (occupied(i)) return setHint("Hier steht schon etwas.");
+    const cost = towerCost();
+    if (!canAfford(cost)) return setHint("Dafür fehlen noch Rohstoffe.");
+    pay(cost);
+    state.towers[i] = { ammo: "stone", cooldown: 0 };
+    setHint("Turm gebaut. Er schießt mit Stein. Mit Werkzeug 1 anklicken, um umzustellen.");
+  } else if (tool === "mine" && tower) {
+    const order = ["stone", "iron", "ironBar", null];
+    tower.ammo = order[(order.indexOf(tower.ammo) + 1) % order.length];
+    setHint(tower.ammo ? `Turm schießt mit ${RESOURCES[tower.ammo].name} (Schaden ${TOWER.damage[tower.ammo]}).` : "Turm ist aus.");
+  } else if (tool === "remove" && furnace) {
     delete state.furnaces[i];
     refund(furnaceCost());
     if (furnace.busy) refund(FURNACE.recipes[furnace.busy].in);
@@ -240,7 +287,7 @@ function act(i) {
     setHint(`Miner ist jetzt Stufe ${miner.level}.`);
   } else if (tool === "furnace") {
     if (type) return setHint("Öfen kommen auf leere Felder.");
-    if (furnace) return setHint("Hier steht schon ein Ofen.");
+    if (occupied(i)) return setHint("Hier steht schon etwas.");
     const cost = furnaceCost();
     if (!canAfford(cost)) return setHint("Dafür fehlen noch Rohstoffe.");
     pay(cost);
@@ -272,44 +319,164 @@ function gain(i, type) {
   floaters.push({ i, type, age: 0 });
 }
 
-function tick(dt) {
+function tick(dt, fight = false) {
   let changed = false;
-  for (const [i, miner] of Object.entries(state.miners)) {
-    miner.progress += dt / intervalOf(miner);
-    while (miner.progress >= 1) {
-      miner.progress -= 1;
-      gain(Number(i), state.map[i]);
-      changed = true;
+  while (dt > 1e-9) {
+    const step = Math.min(dt, 0.1);
+    dt -= step;
+    for (const [i, miner] of Object.entries(state.miners)) {
+      miner.progress += step / intervalOf(miner);
+      while (miner.progress >= 1 - 1e-9) {
+        miner.progress = Math.max(0, miner.progress - 1);
+        gain(Number(i), state.map[i]);
+        changed = true;
+      }
     }
+    if (smelt(step)) changed = true;
+    if (fight && combat(step)) changed = true;
   }
-  for (const [i, furnace] of Object.entries(state.furnaces))
-    if (smelt(Number(i), furnace, dt)) changed = true;
   if (changed) updateUI();
 }
 
 // Rohstoffe werden beim Start eines Barrens entnommen. Gibt true zurück, wenn sich das Inventar ändert.
-function smelt(i, furnace, time) {
+function smelt(step) {
   let changed = false;
-  while (true) {
-    if (!furnace.busy) {
-      const recipe = FURNACE.recipes[furnace.recipe];
-      if (!recipe || !canAfford(recipe.in)) return changed;
-      pay(recipe.in);
-      furnace.busy = furnace.recipe;
-      furnace.progress = 0;
+  for (const [i, f] of Object.entries(state.furnaces)) {
+    if (!f.busy) continue;
+    f.progress += step / FURNACE.interval;
+    if (f.progress >= 1 - 1e-9) {
+      gain(Number(i), FURNACE.recipes[f.busy].out);
+      f.busy = null;
+      f.progress = 0;
       changed = true;
     }
-    const need = (1 - furnace.progress) * FURNACE.interval;
-    if (time < need) {
-      furnace.progress += time / FURNACE.interval;
-      return changed;
-    }
-    time -= need;
-    gain(i, FURNACE.recipes[furnace.busy].out);
-    furnace.busy = null;
-    furnace.progress = 0;
+  }
+  // Wer am längsten nicht dran war, bekommt als Nächster Kohle und Erz
+  const waiting = Object.values(state.furnaces)
+    .filter(f => !f.busy && f.recipe)
+    .sort((a, b) => (a.served || 0) - (b.served || 0));
+  for (const f of waiting) {
+    const recipe = FURNACE.recipes[f.recipe];
+    if (!canAfford(recipe.in)) continue;
+    pay(recipe.in);
+    f.busy = f.recipe;
+    f.served = ++state.seq;
     changed = true;
   }
+  return changed;
+}
+
+// ---------- Verteidigung ----------
+const enemies = [];   // Positionen in Feldern; (0,0) ist die linke obere Ecke des Rasters
+const shots = [];
+let waveRunning = false, lostInWave = false;
+
+const center = i => ({ x: i % COLS + 0.5, y: Math.floor(i / COLS) + 0.5 });
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+function allBuildings() {
+  return Object.keys(HITS).flatMap(kind =>
+    Object.entries(state[kind]).map(([i, b]) => ({ kind, i: Number(i), b, ...center(Number(i)) })));
+}
+
+function spawnWave() {
+  const n = state.wave.level;
+  for (let k = 0; k < Math.min(2 + n, 40); k++) {
+    // zufälliger Platz im Randbereich rund um das Raster
+    const side = rand(4), along = Math.random(), depth = 0.4 + Math.random() * (MARGIN - 0.6);
+    const x = side === 0 ? -depth : side === 1 ? COLS + depth : along * COLS;
+    const y = side === 2 ? -depth : side === 3 ? ROWS + depth : along * ROWS;
+    const hp = 3 + (n - 1) * 0.8;
+    enemies.push({ x, y, hp, max: hp, cooldown: 0, strikes: WAVES.hitsPerEnemy, wobble: Math.random() * 6 });
+  }
+  waveRunning = true;
+  lostInWave = false;
+}
+
+function combat(dt) {
+  let changed = false;
+  const wave = state.wave;
+  let buildings = allBuildings();
+  if (buildings.length >= WAVES.startAt) wave.started = true;
+  if (!buildings.length) enemies.length = 0;
+
+  if (!enemies.length) {
+    if (waveRunning) {
+      waveRunning = false;
+      // Ging etwas kaputt, wird die nächste Welle wieder schwächer
+      wave.level = lostInWave ? Math.max(1, wave.level - 1) : wave.level + 1;
+      wave.timer = WAVES.pause;
+    }
+    if (wave.started && buildings.length) {
+      wave.timer -= dt;
+      if (wave.timer <= 0) spawnWave();
+    }
+  }
+
+  // Gegner: zum nächsten Gebäude laufen und zuschlagen (1 Treffer pro Sekunde)
+  // Erschöpfte oder besiegte Gegner werden am Ende entfernt
+  for (const e of enemies) {
+    if (e.hp <= 0) continue;
+    let target = null, best = Infinity;
+    for (const b of buildings) {
+      const d = dist(e, b);
+      if (d < best) { best = d; target = b; }
+    }
+    if (!target) break;
+    e.cooldown -= dt;
+    if (best > 0.75) {
+      e.x += (target.x - e.x) / best * WAVES.speed * dt;
+      e.y += (target.y - e.y) / best * WAVES.speed * dt;
+    } else if (e.cooldown <= 0) {
+      e.cooldown = 1;
+      target.b.hits = (target.b.hits || 0) + 1;
+      target.b.calm = 0;
+      if (--e.strikes <= 0) e.hp = 0;   // erschöpft: der Gegner verschwindet
+      if (target.b.hits >= HITS[target.kind]) {
+        delete state[target.kind][target.i];
+        buildings = buildings.filter(b => b !== target);
+        lostInWave = true;
+        changed = true;
+        setHint("Ein Gebäude wurde zerstört!");
+      }
+    }
+  }
+
+  // Reparatur, wenn gerade niemand zuschlägt
+  for (const { b } of buildings) {
+    b.calm = (b.calm || 0) + dt;
+    if (b.hits && b.calm > REGEN.delay) b.hits = Math.max(0, b.hits - REGEN.rate * dt);
+  }
+
+  // Türme: nächsten Gegner im Radius beschießen
+  for (const [i, t] of Object.entries(state.towers)) {
+    t.cooldown = Math.max(0, (t.cooldown || 0) - dt);
+    t.firing = Math.max(0, (t.firing || 0) - dt);
+    if (!t.ammo || t.cooldown > 0 || state.inv[t.ammo] < 1) continue;
+    const from = center(Number(i));
+    let target = null, best = TOWER.radius;
+    for (const e of enemies) {
+      const d = dist(from, e);
+      if (e.hp > 0 && d <= best) { best = d; target = e; }
+    }
+    if (!target) continue;
+    state.inv[t.ammo] -= 1;
+    target.hp -= TOWER.damage[t.ammo];
+    t.cooldown = TOWER.cooldown;
+    t.firing = 1.5;
+    t.angle = Math.atan2(target.y - from.y, target.x - from.x);
+    shots.push({ from, to: { x: target.x, y: target.y }, color: RESOURCES[t.ammo].color, age: 0 });
+    changed = true;
+  }
+  for (let n = enemies.length - 1; n >= 0; n--) if (enemies[n].hp <= 0) enemies.splice(n, 1);
+  return changed;
+}
+
+function showWave() {
+  const el = $("wave"), w = state.wave;
+  el.classList.toggle("alarm", enemies.length > 0 || (w.started && w.timer <= 10));
+  el.textContent = enemies.length ? `Angriff ${w.level}: ${enemies.length} Gegner`
+    : w.started ? `Angriff ${w.level} in ${Math.ceil(w.timer)} s`
+    : `Angriffe ab ${WAVES.startAt} Gebäuden`;
 }
 
 // ---------- Oberfläche ----------
@@ -323,7 +490,7 @@ const dot = r => `<span class="dot${r.bar ? " bar" : ""}" style="background:${r.
 for (const [key, r] of Object.entries(RESOURCES)) {
   const el = document.createElement("div");
   el.className = "res";
-  el.innerHTML = `${dot(r)}${r.name}<b id="n-${key}"></b><small id="r-${key}"></small>`;
+  el.innerHTML = `${dot(r)}${r.name}<b id="n-${key}"></b><small class="in" id="in-${key}"></small><small class="out" id="out-${key}"></small>`;
   $("inventory").appendChild(el);
 }
 
@@ -331,7 +498,7 @@ for (const [key, r] of Object.entries(RESOURCES)) {
 const BUILDINGS = [
   { id: "miner", name: "Miner", cost: () => minerCost() },
   { id: "furnace", name: "Ofen", note: "2 Erz + 1 Kohle = 1 Barren", cost: () => furnaceCost() },
-  ...MINER.levels.slice(1).map((l, n) => ({ id: "up" + (n + 2), name: "Miner Stufe " + (n + 2), cost: () => l.cost })),
+  { id: "tower", name: "Turm", note: "1 Stein, Eisen oder E-Barren je Schuss", cost: () => towerCost() },
 ];
 for (const b of BUILDINGS) {
   const el = document.createElement("div");
@@ -339,6 +506,17 @@ for (const b of BUILDINGS) {
   el.innerHTML = `<h3>${b.name}</h3>${b.note ? `<p>${b.note}</p>` : ""}<div class="chips" id="c-${b.id}"></div>`;
   $("buildings").appendChild(el);
 }
+const upgrades = document.createElement("div");
+upgrades.className = "building";
+upgrades.innerHTML = `<h3>Miner-Upgrades</h3><div id="c-upgrades"></div>`;
+$("buildings").appendChild(upgrades);
+
+const chips = cost => Object.entries(cost)
+  .map(([k, v]) => `<span class="chip ${state.inv[k] < v ? "missing" : "enough"}" title="${RESOURCES[k].name}">${dot(RESOURCES[k])}${v}</span>`)
+  .join("");
+const namedChips = cost => Object.entries(cost)
+  .map(([k, v]) => `<span class="chip ${state.inv[k] < v ? "missing" : "enough"}">${dot(RESOURCES[k])}${v} ${RESOURCES[k].short || RESOURCES[k].name}</span>`)
+  .join("");
 
 let hintTimer;
 function setHint(text) {
@@ -356,20 +534,25 @@ function showDefaultHint() {
 }
 
 function updateUI() {
+  const flowIn = emptyInventory(), flowOut = emptyInventory();
+  for (const [i, m] of Object.entries(state.miners)) flowIn[state.map[i]] += 1 / intervalOf(m);
+  for (const f of Object.values(state.furnaces)) {
+    if (!f.busy) continue;
+    const recipe = FURNACE.recipes[f.busy];
+    flowIn[recipe.out] += 1 / FURNACE.interval;
+    for (const [k, v] of Object.entries(recipe.in)) flowOut[k] += v / FURNACE.interval;
+  }
+  for (const t of Object.values(state.towers))
+    if (t.firing > 0 && t.ammo) flowOut[t.ammo] += 1 / TOWER.cooldown;
+  const fmt = v => v.toLocaleString("de-DE", { maximumFractionDigits: 1 });
   for (const key of Object.keys(RESOURCES)) {
     $("n-" + key).textContent = state.inv[key];
-    let rate = Object.entries(state.miners)
-      .filter(([i]) => state.map[i] === key)
-      .reduce((sum, [, m]) => sum + 1 / intervalOf(m), 0);
-    for (const f of Object.values(state.furnaces))
-      if (f.busy && FURNACE.recipes[f.busy].out === key) rate += 1 / FURNACE.interval;
-    $("r-" + key).textContent = rate ? "+" + rate.toLocaleString("de-DE", { maximumFractionDigits: 1 }) + "/s" : "";
+    $("in-" + key).textContent = flowIn[key] ? "+" + fmt(flowIn[key]) : "";
+    $("out-" + key).textContent = flowOut[key] ? "−" + fmt(flowOut[key]) : "";
   }
-  for (const b of BUILDINGS) {
-    $("c-" + b.id).innerHTML = Object.entries(b.cost())
-      .map(([k, v]) => `<span class="chip ${state.inv[k] < v ? "missing" : "enough"}">${dot(RESOURCES[k])}${v} ${RESOURCES[k].short || RESOURCES[k].name}</span>`)
-      .join("");
-  }
+  for (const b of BUILDINGS) $("c-" + b.id).innerHTML = namedChips(b.cost());
+  $("c-upgrades").innerHTML = MINER.levels.slice(1)
+    .map((l, n) => `<div class="row"><em>St. ${n + 2}</em>${chips(l.cost)}</div>`).join("");
 }
 
 function setTool(name) {
@@ -379,13 +562,16 @@ function setTool(name) {
 document.querySelectorAll("[data-tool]").forEach(b => b.addEventListener("click", () => setTool(b.dataset.tool)));
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  const name = { "1": "mine", "2": "miner", "3": "furnace", "4": "upgrade", "5": "remove", "Escape": "mine" }[e.key];
+  const name = { "1": "mine", "2": "miner", "3": "furnace", "4": "tower", "5": "upgrade", "6": "remove", "Escape": "mine" }[e.key];
   if (name) setTool(name);
 });
 $("reset").addEventListener("click", () => {
   if (!confirm("Wirklich neu starten? Dein Spielstand wird gelöscht.")) return;
   state = newState();
   floaters.length = 0;
+  enemies.length = 0;
+  shots.length = 0;
+  waveRunning = false;
   pulses.clear();
   save(); updateUI(); showDefaultHint();
 });
@@ -400,7 +586,7 @@ function resize() {
   W = canvas.clientWidth; H = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  size = Math.floor(Math.min((W - 16) / COLS, (H - 16) / ROWS));
+  size = Math.floor(Math.min((W - 8) / (COLS + 2 * MARGIN), (H - 8) / (ROWS + 2 * MARGIN)));
   offX = Math.floor((W - size * COLS) / 2);
   offY = Math.floor((H - size * ROWS) / 2);
 }
@@ -419,6 +605,11 @@ canvas.addEventListener("contextmenu", e => { e.preventDefault(); setTool("mine"
 
 function draw(time, dt) {
   ctx.clearRect(0, 0, W, H);
+  // Randbereich, aus dem die Gegner kommen
+  ctx.fillStyle = "#211a1d";
+  ctx.fillRect(offX - MARGIN * size, offY - MARGIN * size, (COLS + 2 * MARGIN) * size, (ROWS + 2 * MARGIN) * size);
+  ctx.fillStyle = "#15171c";
+  ctx.fillRect(offX, offY, COLS * size, ROWS * size);
   for (let i = 0; i < COLS * ROWS; i++) {
     const x = offX + (i % COLS) * size, y = offY + Math.floor(i / COLS) * size;
     ctx.fillStyle = "#1c1f26";
@@ -427,17 +618,29 @@ function draw(time, dt) {
     if (type) drawOre(x, y, i, type, time);
     if (state.miners[i]) drawMiner(x, y, state.miners[i], state.map[i], time);
     if (state.furnaces[i]) drawFurnace(x, y, i, state.furnaces[i], time);
+    if (state.towers[i]) drawTower(x, y, state.towers[i]);
   }
+  for (const b of allBuildings()) drawHealth(b);
+  drawFight(time, dt);
 
   if (hover >= 0) {
+    // Reichweite beim Turm anzeigen
+    if (state.towers[hover] || (tool === "tower" && !state.map[hover] && !occupied(hover))) {
+      const c = center(hover);
+      ctx.beginPath();
+      ctx.arc(offX + c.x * size, offY + c.y * size, TOWER.radius * size, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff0a"; ctx.fill();
+      ctx.lineWidth = 1; ctx.strokeStyle = "#ffffff55"; ctx.stroke();
+    }
     const x = offX + (hover % COLS) * size, y = offY + Math.floor(hover / COLS) * size;
-    const ok = tool === "remove" ? !!(state.miners[hover] || state.furnaces[hover])
-      : tool === "furnace" ? !state.map[hover] && !state.furnaces[hover] && canAfford(furnaceCost())
+    const ok = tool === "remove" ? occupied(hover)
+      : tool === "furnace" ? !state.map[hover] && !occupied(hover) && canAfford(furnaceCost())
+      : tool === "tower" ? !state.map[hover] && !occupied(hover) && canAfford(towerCost())
       : tool === "miner" ? !!state.map[hover] && !state.miners[hover] && canAfford(minerCost())
       : tool === "upgrade" ? !!upgradeCost(state.miners[hover]) && canAfford(upgradeCost(state.miners[hover]))
-      : !!(state.map[hover] || state.furnaces[hover]);
+      : !!(state.map[hover] || occupied(hover));
     let color = !ok ? "#6b7282" : tool === "remove" ? "#ff8a78" : "#f2b84b";
-    if (tool === "miner" || tool === "furnace" || tool === "upgrade") {
+    if (["miner", "furnace", "tower", "upgrade"].includes(tool)) {
       // grün: hier kann jetzt gebaut oder verbessert werden, rot: Rohstoffe fehlen oder Feld ungeeignet
       color = ok ? "#4cd08c" : "#ff6b5e";
       ctx.fillStyle = color + "40";
@@ -558,8 +761,8 @@ function drawFurnace(x, y, i, furnace, time) {
     ctx.fillRect(-size * 0.16, size * (0.2 - 0.2 * flicker), size * 0.32, size * 0.2 * flicker);
     ctx.globalAlpha = 1;
   }
-  // oben: Farbe des Rezepts, grau = aus
-  ctx.fillStyle = furnace.recipe ? RESOURCES[furnace.recipe].color : "#6b7282";
+  // oben: Farbe des Rezepts
+  ctx.fillStyle = furnace.busy ? RESOURCES[furnace.busy].color : furnace.recipe ? RESOURCES[furnace.recipe].color : "transparent";
   ctx.fillRect(-size * 0.14, -size * (0.25 + pulse * 0.05), size * 0.28, size * 0.1);
   // Fortschrittsbalken
   if (furnace.busy) ctx.fillRect(-size * 0.3, size * 0.29, size * 0.6 * furnace.progress, Math.max(2, size * 0.06));
@@ -570,7 +773,74 @@ function drawFurnace(x, y, i, furnace, time) {
     ctx.font = `700 ${size * 0.34}px system-ui,sans-serif`;
     ctx.fillText("!", size * 0.29, -size * 0.12);
   }
+  if (!furnace.recipe) drawOff();
   ctx.restore();
+}
+
+// Abgeschaltetes Gebäude: abdunkeln und beschriften (Ursprung = Feldmitte)
+function drawOff() {
+  ctx.fillStyle = "#000000b0";
+  ctx.fillRect(-size * 0.4, -size * 0.4, size * 0.8, size * 0.8);
+  ctx.fillStyle = "#e9ebf1";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `700 ${size * 0.28}px system-ui,sans-serif`;
+  ctx.fillText("AUS", 0, 0);
+  ctx.textBaseline = "alphabetic";
+}
+
+function drawTower(x, y, tower) {
+  ctx.save();
+  ctx.translate(x + size / 2, y + size / 2);
+  ctx.fillStyle = "#44505f";
+  ctx.beginPath(); ctx.arc(0, 0, size * 0.38, 0, Math.PI * 2); ctx.fill();
+  ctx.save();
+  ctx.rotate(tower.angle ?? -Math.PI / 2);
+  ctx.fillStyle = "#e9ebf1";
+  ctx.fillRect(0, -size * 0.07, size * 0.42, size * 0.14);
+  ctx.restore();
+  ctx.fillStyle = tower.ammo ? RESOURCES[tower.ammo].color : "#6b7282";
+  ctx.beginPath(); ctx.arc(0, 0, size * 0.17, 0, Math.PI * 2); ctx.fill();
+  if (!tower.ammo) drawOff();
+  else if (state.inv[tower.ammo] < 1) {
+    ctx.fillStyle = "#ff8a78";
+    ctx.textAlign = "center";
+    ctx.font = `700 ${size * 0.4}px system-ui,sans-serif`;
+    ctx.fillText("!", size * 0.29, -size * 0.12);
+  }
+  ctx.restore();
+}
+
+function drawHealth({ kind, b, x, y }) {
+  if (!b.hits) return;
+  const left = offX + (x - 0.4) * size, top = offY + (y - 0.48) * size, rest = 1 - b.hits / HITS[kind];
+  ctx.fillStyle = "#000a";
+  ctx.fillRect(left, top, size * 0.8, 4);
+  ctx.fillStyle = rest > 0.5 ? "#4cd08c" : rest > 0.25 ? "#f2b84b" : "#ff6b5e";
+  ctx.fillRect(left, top, size * 0.8 * rest, 4);
+}
+
+function drawFight(time, dt) {
+  for (const e of enemies) {
+    const x = offX + e.x * size, y = offY + e.y * size;
+    const r = size * (0.26 + Math.sin(time * 6 + e.wobble) * 0.025);
+    ctx.fillStyle = "#e0485a";
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(x - r * 0.5, y - r * 0.3, r * 0.3, r * 0.3);
+    ctx.fillRect(x + r * 0.2, y - r * 0.3, r * 0.3, r * 0.3);
+    if (e.hp < e.max) ctx.fillRect(x - r, y - r - 5, 2 * r * Math.max(0, e.hp / e.max), 3);
+  }
+  for (let n = shots.length - 1; n >= 0; n--) {
+    const s = shots[n];
+    s.age += dt;
+    const t = s.age / 0.15;
+    if (t >= 1) { shots.splice(n, 1); continue; }
+    ctx.fillStyle = s.color;
+    ctx.beginPath();
+    ctx.arc(offX + (s.from.x + (s.to.x - s.from.x) * t) * size, offY + (s.from.y + (s.to.y - s.from.y) * t) * size, Math.max(2.5, size * 0.09), 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 // ---------- Schleifen ----------
@@ -579,8 +849,11 @@ let lastTick = performance.now();
 setInterval(() => {
   const now = performance.now();
   // Deckel: Standby des Rechners zählt nicht als Spielzeit
-  tick(Math.min((now - lastTick) / 1000, 60));
+  const dt = Math.min((now - lastTick) / 1000, 60);
   lastTick = now;
+  // Angriffe laufen nur bei sichtbarem Spiel, nie nachträglich
+  tick(dt, !document.hidden && dt < 0.5);
+  showWave();
 }, 100);
 setInterval(save, 5000);
 addEventListener("pagehide", save);
@@ -596,6 +869,7 @@ function frame(now) {
 
 resize();
 updateUI();
+showWave();
 showDefaultHint();
 requestAnimationFrame(frame);
 </script>
